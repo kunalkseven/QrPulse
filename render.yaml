@@ -1,0 +1,60 @@
+# Render Blueprint starter for QrPulse API + Inline BullMQ Worker + Managed Redis
+# All secrets use `sync: false` and must be entered in the Render dashboard.
+services:
+  - type: web
+    name: qrpulse-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    plan: starter
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: RUN_WORKER_INLINE
+        value: "true"
+      - key: WEB_APP_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: qrpulse-redis
+          property: connectionString
+      - key: APP_JWT_SECRET
+        sync: false
+      - key: ACTIVE_ENCRYPTION_KEY_ID
+        value: k1
+      - key: TOKEN_ENCRYPTION_KEYS
+        sync: false
+      - key: WHATSAPP_PROVIDER_MODE
+        value: mock
+      - key: META_GRAPH_API_VERSION
+        value: v21.0
+      - key: META_APP_ID
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
+      - key: META_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+
+  - type: keyvalue
+    name: qrpulse-redis
+    plan: free
+    ipAllowList: []

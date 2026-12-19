@@ -1,0 +1,30 @@
+# Version control & local secrets
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+*.local
+
+# Dependencies & build artifacts
+node_modules
+**/node_modules
+dist
+**/dist
+.next
+**/.next
+out
+coverage
+*.tsbuildinfo
+
+# Non-backend app (keep only package.json for npm workspace lockfile validation)
+apps/web/*
+!apps/web/package.json
+.agents
+.planning
+supabase
+*.md
+*.log
+.DS_Store
+docker-compose.yml
+render.yaml

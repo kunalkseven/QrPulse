@@ -1,0 +1,30 @@
+{
+  "name": "qrpulse",
+  "private": true,
+  "version": "0.1.0",
+  "description": "QrPulse — Multi-tenant QR-first customer database, WhatsApp automation & managed retention platform",
+  "workspaces": [
+    "packages/shared",
+    "apps/worker",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "build": "npm run build -w @qrpulse/shared && npm run build -w @qrpulse/worker && npm run build -w @qrpulse/api && npm run build -w @qrpulse/web",
+    "build:backend": "npm run build -w @qrpulse/shared && npm run build -w @qrpulse/worker && npm run build -w @qrpulse/api",
+    "typecheck": "npm run typecheck -w @qrpulse/shared && npm run typecheck -w @qrpulse/worker && npm run typecheck -w @qrpulse/api && npm run typecheck -w @qrpulse/web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev:api": "npm run dev -w @qrpulse/api",
+    "dev:web": "npm run dev -w @qrpulse/web",
+    "dev:worker": "npm run dev -w @qrpulse/worker"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
