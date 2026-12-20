@@ -215,6 +215,29 @@ export function createPublicRouter(deps: {
 
       // Enqueue welcome message on high-priority transactional queue (non-blocking)
       if (outcome.coupon && deps.queues) {
+        let templateName = "welcome_reward_v1";
+        let languageCode = "en";
+        let bodyParameters = [parsed.name, outcome.qr.business_name, outcome.coupon.offerSummary, outcome.coupon.code];
+        let category: "marketing" | "utility" = "marketing";
+
+        if (deps.config.WHATSAPP_PROVIDER_MODE === "meta") {
+          const tplRes = await deps.pool.query<{ meta_name: string; language: string }>(
+            `SELECT meta_name, language FROM public.message_templates
+             WHERE business_id = $1 AND meta_name = 'welcome_reward_v1' AND status = 'approved' AND meta_template_id IS NOT NULL
+             LIMIT 1`,
+            [outcome.qr.business_id]
+          );
+          if (!tplRes.rows[0]) {
+            // Fall back to Meta's default pre-approved hello_world until welcome_reward_v1 is approved
+            templateName = "hello_world";
+            languageCode = "en_US";
+            bodyParameters = [];
+            category = "utility";
+          } else {
+            languageCode = tplRes.rows[0].language;
+          }
+        }
+
         await deps.queues.enqueueTransactional({
           kind: "template",
           businessId: outcome.qr.business_id,
@@ -226,10 +249,10 @@ export function createPublicRouter(deps: {
             windowKey: "initial",
           }),
           toWaId: waId,
-          templateName: "welcome_reward_v1",
-          languageCode: "en",
-          bodyParameters: [parsed.name, outcome.qr.business_name, outcome.coupon.offerSummary, outcome.coupon.code],
-          category: "marketing", // Conservative rate estimate until Meta confirms utility
+          templateName,
+          languageCode,
+          bodyParameters,
+          category,
           isFreeServiceWindow: false,
           isPromotional: false,
           requiredConsent: "offers",
