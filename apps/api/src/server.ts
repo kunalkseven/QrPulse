@@ -35,6 +35,13 @@ async function main() {
       provider,
       keyRing: config.keyRing,
       queues,
+      platformFallback:
+        config.PLATFORM_META_PHONE_NUMBER_ID && config.PLATFORM_META_ACCESS_TOKEN
+          ? {
+              phoneNumberId: config.PLATFORM_META_PHONE_NUMBER_ID,
+              accessToken: config.PLATFORM_META_ACCESS_TOKEN,
+            }
+          : undefined,
     });
     console.info("[QrPulse API] Inline BullMQ worker started (RUN_WORKER_INLINE=true)");
 

@@ -90,22 +90,27 @@ export function createWhatsAppWebhookRouter(deps: {
              WHERE w.phone_number_id = $1`,
             [phoneNumberId]
           );
-          const tenant = acctRes.rows[0];
-          if (!tenant) continue;
+          const dedicatedTenant = acctRes.rows[0] ?? null;
+          const isPlatformShared =
+            !dedicatedTenant &&
+            Boolean(deps.config.PLATFORM_META_PHONE_NUMBER_ID) &&
+            phoneNumberId === deps.config.PLATFORM_META_PHONE_NUMBER_ID;
+
+          if (!dedicatedTenant && !isPlatformShared) continue;
 
           // 1. Quality rating updates (YELLOW throttles, RED auto-pauses bulk promos)
-          if (change.field === "phone_number_quality_update" && val.current_quality_rating) {
+          if (dedicatedTenant && change.field === "phone_number_quality_update" && val.current_quality_rating) {
             const rating = val.current_quality_rating.toUpperCase();
             await deps.pool.query(
               `UPDATE public.whatsapp_accounts SET quality_rating = $2 WHERE business_id = $1`,
-              [tenant.business_id, rating]
+              [dedicatedTenant.business_id, rating]
             );
             if (rating === "RED") {
               await deps.pool.query(
                 `UPDATE public.businesses
                  SET messaging_policy = jsonb_set(messaging_policy, '{autoPausedReason}', '"Meta quality rating dropped to RED — bulk promos auto-paused"'::jsonb)
                  WHERE id = $1`,
-                [tenant.business_id]
+                [dedicatedTenant.business_id]
               );
             }
           }
@@ -119,23 +124,37 @@ export function createWhatsAppWebhookRouter(deps: {
             if (!mapped) continue;
 
             const err = st.errors?.[0];
-            await deps.pool.query(
-              `UPDATE public.message_logs
-               SET status = $3,
-                   delivered_at = CASE WHEN $3 = 'delivered' THEN now() ELSE delivered_at END,
-                   read_at = CASE WHEN $3 = 'read' THEN now() ELSE read_at END,
-                   meta_error_code = COALESCE($4, meta_error_code),
-                   meta_error_reason = COALESCE($5, meta_error_reason)
-               WHERE wamid = $1 AND business_id = $2`,
-              [st.id, tenant.business_id, mapped, err?.code ? String(err.code) : null, err?.title ?? null]
-            );
-
-            if (mapped === "read") {
+            if (dedicatedTenant) {
               await deps.pool.query(
-                `UPDATE public.customers c SET last_engaged_at = now()
-                 FROM public.message_logs m
-                 WHERE m.wamid = $1 AND m.business_id = $2 AND c.id = m.customer_id`,
-                [st.id, tenant.business_id]
+                `UPDATE public.message_logs
+                 SET status = $3,
+                     delivered_at = CASE WHEN $3 = 'delivered' THEN now() ELSE delivered_at END,
+                     read_at = CASE WHEN $3 = 'read' THEN now() ELSE read_at END,
+                     meta_error_code = COALESCE($4, meta_error_code),
+                     meta_error_reason = COALESCE($5, meta_error_reason)
+                 WHERE wamid = $1 AND business_id = $2`,
+                [st.id, dedicatedTenant.business_id, mapped, err?.code ? String(err.code) : null, err?.title ?? null]
+              );
+
+              if (mapped === "read") {
+                await deps.pool.query(
+                  `UPDATE public.customers c SET last_engaged_at = now()
+                   FROM public.message_logs m
+                   WHERE m.wamid = $1 AND m.business_id = $2 AND c.id = m.customer_id`,
+                  [st.id, dedicatedTenant.business_id]
+                );
+              }
+            } else {
+              // Platform-shared WABA: wamid is globally unique across message_logs
+              await deps.pool.query(
+                `UPDATE public.message_logs
+                 SET status = $2,
+                     delivered_at = CASE WHEN $2 = 'delivered' THEN now() ELSE delivered_at END,
+                     read_at = CASE WHEN $2 = 'read' THEN now() ELSE read_at END,
+                     meta_error_code = COALESCE($3, meta_error_code),
+                     meta_error_reason = COALESCE($4, meta_error_reason)
+                 WHERE wamid = $1`,
+                [st.id, mapped, err?.code ? String(err.code) : null, err?.title ?? null]
               );
             }
           }
@@ -149,6 +168,30 @@ export function createWhatsAppWebhookRouter(deps: {
             const bodyText = msg.text?.body ?? "";
             const waId = msg.from;
             const phoneE164 = waId.startsWith("+") ? waId : `+${waId}`;
+
+            // Resolve business for inbound message (dedicated WABA or Mode B slug / latest outbound log)
+            let tenant = dedicatedTenant;
+            const joinInfo = parseWhatsAppJoinCode(bodyText);
+            if (!tenant && isPlatformShared && joinInfo) {
+              const slugRes = await deps.pool.query<{ business_id: string; name: string; slug: string }>(
+                `SELECT id AS business_id, name, slug FROM public.businesses WHERE slug = $1 LIMIT 1`,
+                [joinInfo.businessSlug]
+              );
+              tenant = slugRes.rows[0] ?? null;
+            }
+            if (!tenant && isPlatformShared && isOptOutMessage(bodyText)) {
+              const lastRes = await deps.pool.query<{ business_id: string; name: string; slug: string }>(
+                `SELECT b.id AS business_id, b.name, b.slug
+                 FROM public.customers c
+                 JOIN public.businesses b ON b.id = c.business_id
+                 WHERE c.wa_id = $1 AND c.status = 'active'
+                 ORDER BY c.last_promo_sent_at DESC NULLS LAST, c.created_at DESC
+                 LIMIT 1`,
+                [waId]
+              );
+              tenant = lastRes.rows[0] ?? null;
+            }
+            if (!tenant) continue;
 
             // Immediate STOP / UNSUBSCRIBE opt-out
             if (isOptOutMessage(bodyText)) {
@@ -187,7 +230,6 @@ export function createWhatsAppWebhookRouter(deps: {
             }
 
             // Mode B: WhatsApp-First Join (opens FREE 24h customer service window!)
-            const joinInfo = parseWhatsAppJoinCode(bodyText);
             if (joinInfo && joinInfo.businessSlug === tenant.slug) {
               const qrRes = await deps.pool.query<{ id: string; branch_id: string; offer_headline: string | null }>(
                 `SELECT id, branch_id, offer_headline FROM public.qr_codes

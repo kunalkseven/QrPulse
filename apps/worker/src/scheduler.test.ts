@@ -1,4 +1,4 @@
-import { getLocalDateParts } from "@qrpulse/shared";
+import { encryptSecret, getLocalDateParts, parseEncryptionKeyRing } from "@qrpulse/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   parseOffsetDays,
@@ -6,6 +6,7 @@ import {
   shouldRunWeeklyCron,
 } from "./processors/automation-planner.js";
 import { processCampaignFanout } from "./processors/campaign-fanout.js";
+import { processMessageDispatch } from "./processors/message-dispatch.js";
 import { formatOwnerDigestText, shouldSendOwnerDigestNow } from "./processors/owner-digest.js";
 
 describe("@qrpulse/worker schedulers", () => {
@@ -136,5 +137,76 @@ describe("@qrpulse/worker schedulers", () => {
     expect(result.status).toBe("paused");
     expect(result.enqueued).toBe(0);
     expect(queries.some((q) => q.sql.includes("SET status = 'paused'"))).toBe(true);
+  });
+
+  it("uses platformFallback WABA when business has no dedicated Meta token, and prefers dedicated when set", async () => {
+    const keyRing = parseEncryptionKeyRing("k1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    const sentInputs: Array<{ phoneNumberId: string; accessToken: string }> = [];
+    const mockMetaProvider = {
+      mode: "meta" as const,
+      sendTemplate: vi.fn(async (input) => {
+        sentInputs.push({ phoneNumberId: input.phoneNumberId, accessToken: input.accessToken });
+        return { ok: true, wamid: "wamid.1" };
+      }),
+      sendServiceText: vi.fn(),
+      syncTemplates: vi.fn(),
+      exchangeEmbeddedSignupCode: vi.fn(),
+    };
+
+    const makePool = (phoneNumberId: string | null, accessTokenEnc: string | null) => ({
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("FROM public.businesses b")) {
+          return {
+            rows: [
+              {
+                timezone: "Asia/Kolkata",
+                messaging_policy: {},
+                wa_mode: "mock",
+                phone_number_id: phoneNumberId,
+                access_token_enc: accessTokenEnc,
+                quality_rating: "GREEN",
+                wa_status: "connected",
+              },
+            ],
+          };
+        }
+        return { rows: [] };
+      }),
+    });
+
+    const job = {
+      data: {
+        kind: "template" as const,
+        businessId: "biz-1",
+        customerId: null,
+        idempotencyKey: "k-1",
+        toWaId: "919876543210",
+        category: "utility" as const,
+        isFreeServiceWindow: false,
+        isPromotional: false,
+      },
+    };
+
+    // 1. Platform fallback when business has no dedicated WABA
+    await processMessageDispatch(job as never, {
+      pool: makePool(null, null) as never,
+      provider: mockMetaProvider,
+      keyRing,
+      platformFallback: { phoneNumberId: "plat-phone-1", accessToken: "plat-tok-1" },
+    });
+
+    // 2. Dedicated WABA overrides platform fallback
+    const dedicatedEnc = encryptSecret("ded-tok-2", "k1", keyRing);
+    await processMessageDispatch(job as never, {
+      pool: makePool("ded-phone-2", dedicatedEnc) as never,
+      provider: mockMetaProvider,
+      keyRing,
+      platformFallback: { phoneNumberId: "plat-phone-1", accessToken: "plat-tok-1" },
+    });
+
+    expect(sentInputs).toEqual([
+      { phoneNumberId: "plat-phone-1", accessToken: "plat-tok-1" },
+      { phoneNumberId: "ded-phone-2", accessToken: "ded-tok-2" },
+    ]);
   });
 });

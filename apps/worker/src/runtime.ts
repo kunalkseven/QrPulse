@@ -2,7 +2,7 @@ import { Worker } from "bullmq";
 import type { Pool } from "pg";
 import { processAutomationTick } from "./processors/automation-planner.js";
 import { processCampaignFanout } from "./processors/campaign-fanout.js";
-import { processMessageDispatch } from "./processors/message-dispatch.js";
+import { processMessageDispatch, type PlatformWhatsAppFallback } from "./processors/message-dispatch.js";
 import { processOwnerDigest } from "./processors/owner-digest.js";
 import type { WhatsAppProvider } from "./providers/types.js";
 import { createRedisConnection } from "./queues/connection.js";
@@ -15,6 +15,7 @@ export interface WorkerRuntimeOptions {
   provider: WhatsAppProvider;
   keyRing: Record<string, Buffer>;
   queues?: QueueClients;
+  platformFallback?: PlatformWhatsAppFallback;
 }
 
 export interface WorkerRuntime {

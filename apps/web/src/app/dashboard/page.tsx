@@ -186,13 +186,8 @@ export default function DashboardPage() {
   const [waStatus, setWaStatus] = useState<{
     status?: string;
     display_phone_number?: string | null;
-    waba_id?: string | null;
-    phone_number_id?: string | null;
-  }>({ status: "connected", display_phone_number: "+919876543210" });
-  const [waPhone, setWaPhone] = useState("");
-  const [waWabaId, setWaWabaId] = useState("");
-  const [waPhoneId, setWaPhoneId] = useState("");
-  const [waToken, setWaToken] = useState("");
+    usingPlatformSender?: boolean;
+  }>({ status: "connected", display_phone_number: "+919876543210", usingPlatformSender: true });
   const [campaignName, setCampaignName] = useState("");
   const [campaignOffer, setCampaignOffer] = useState("");
   const [digestPreview, setDigestPreview] = useState<string | null>(null);
@@ -224,8 +219,7 @@ export default function DashboardPage() {
           quality_rating?: string;
           status?: string;
           display_phone_number?: string | null;
-          waba_id?: string | null;
-          phone_number_id?: string | null;
+          usingPlatformSender?: boolean;
         }>("/tenant/whatsapp/status", { accessToken: token }).catch(() => ({
           quality_rating: "UNKNOWN",
           status: "disconnected",
@@ -370,32 +364,24 @@ export default function DashboardPage() {
     setAnalytics(PREVIEW_ANALYTICS);
   }
 
-  async function handleConnectWhatsApp(e: FormEvent) {
-    e.preventDefault();
+  async function handleRequestDedicatedWhatsApp() {
     if (!liveMode) {
-      setNotice("Sign in with Supabase Auth to connect your WhatsApp Business number.");
+      setNotice("Sign in with Supabase Auth to request a dedicated WhatsApp number.");
       return;
     }
     try {
-      const res = await apiFetch<{ displayPhoneNumber: string; mode: string }>("/tenant/whatsapp/connect", {
+      const created = await apiFetch<ServiceRequestRow>("/tenant/service-requests", {
         method: "POST",
         body: JSON.stringify({
-          displayPhoneNumber: waPhone.trim(),
-          wabaId: waWabaId.trim(),
-          phoneNumberId: waPhoneId.trim(),
-          accessToken: waToken.trim(),
+          title: "Connect dedicated WhatsApp Business number",
+          description: "Owner requested dedicated Meta WhatsApp Business API onboarding.",
+          type: "onboarding",
         }),
       });
-      setWaStatus({
-        status: "connected",
-        display_phone_number: res.displayPhoneNumber,
-        waba_id: waWabaId.trim(),
-        phone_number_id: waPhoneId.trim(),
-      });
-      setWaToken("");
-      setNotice(`Connected WhatsApp Business number ${res.displayPhoneNumber} (${res.mode} mode).`);
+      setTickets((prev) => [created, ...prev]);
+      setNotice("Request sent! Your QrPulse team will connect your dedicated WhatsApp Business number.");
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Failed to connect WhatsApp number");
+      setNotice(err instanceof Error ? err.message : "Could not submit request");
     }
   }
 
@@ -675,74 +661,32 @@ export default function DashboardPage() {
           </Card>
         </div>
 
-        {/* Per-Owner WhatsApp Business Number */}
+        {/* Clean Non-Technical WhatsApp Sender Status (managed by QrPulse Admin) */}
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center justify-between">
               <span className="flex items-center gap-2">
-                <MessageSquare className="h-5 w-5 text-primary" /> Your WhatsApp Business Sender
+                <MessageSquare className="h-5 w-5 text-primary" /> WhatsApp Sender Status
               </span>
               <Badge variant={waStatus.status === "connected" ? "success" : "warning"}>
                 {waStatus.status ?? "disconnected"}
               </Badge>
             </CardTitle>
             <CardDescription>
-              Messages are sent directly from your own WhatsApp Business API number ({waStatus.display_phone_number || "Not connected yet"}).
+              {waStatus.usingPlatformSender
+                ? `Managed by QrPulse${waStatus.display_phone_number ? ` (${waStatus.display_phone_number})` : ""} — ready to send offers & reminders with zero setup.`
+                : `Sending directly from your dedicated WhatsApp Business number (${waStatus.display_phone_number ?? "Connected"}).`}
             </CardDescription>
           </CardHeader>
-          <CardContent>
-            <form onSubmit={handleConnectWhatsApp} className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-              <div>
-                <Label htmlFor="waPhone">Business WhatsApp Number</Label>
-                <Input
-                  id="waPhone"
-                  required
-                  value={waPhone}
-                  onChange={(e) => setWaPhone(e.target.value)}
-                  placeholder="+919876543210"
-                  className="mt-1"
-                />
-              </div>
-              <div>
-                <Label htmlFor="waWabaId">Meta WABA ID</Label>
-                <Input
-                  id="waWabaId"
-                  required
-                  value={waWabaId}
-                  onChange={(e) => setWaWabaId(e.target.value)}
-                  placeholder="1029384756123"
-                  className="mt-1"
-                />
-              </div>
-              <div>
-                <Label htmlFor="waPhoneId">Phone Number ID</Label>
-                <Input
-                  id="waPhoneId"
-                  required
-                  value={waPhoneId}
-                  onChange={(e) => setWaPhoneId(e.target.value)}
-                  placeholder="1092837465019"
-                  className="mt-1"
-                />
-              </div>
-              <div>
-                <Label htmlFor="waToken">Cloud API Access Token</Label>
-                <Input
-                  id="waToken"
-                  type="password"
-                  required
-                  value={waToken}
-                  onChange={(e) => setWaToken(e.target.value)}
-                  placeholder="EAAG..."
-                  className="mt-1"
-                />
-              </div>
-              <div className="sm:col-span-2 lg:col-span-4">
-                <Button type="submit" size="sm">
-                  Save &amp; Connect Owner WhatsApp Number
-                </Button>
-              </div>
-            </form>
+          <CardContent className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="text-xs text-muted-foreground">
+              Meta Quality Rating: <Badge variant={waQuality === "GREEN" ? "success" : "warning"}>{waQuality}</Badge>
+            </div>
+            {waStatus.usingPlatformSender && (
+              <Button size="sm" variant="outline" onClick={handleRequestDedicatedWhatsApp}>
+                Request Dedicated Business Number
+              </Button>
+            )}
           </CardContent>
         </Card>
 

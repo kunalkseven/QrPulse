@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   IndianRupee,
   Link2,
+  MessageSquare,
   Play,
   RefreshCw,
   ShieldAlert,
@@ -120,6 +121,20 @@ export default function AdminControlRoomPage() {
   const [leads, setLeads] = useState<DemoLeadRow[]>([]);
   const [tickets, setTickets] = useState<ServiceRequestRow[]>([]);
   const [queueHealth, setQueueHealth] = useState<QueueHealthResponse>({ enabled: false, queues: {} });
+  const [platformWa, setPlatformWa] = useState<{
+    configured: boolean;
+    providerMode: string;
+    displayPhoneNumber: string | null;
+    phoneNumberId: string | null;
+  } | null>(null);
+
+  // Admin-Managed WhatsApp Sender state
+  const [waBizId, setWaBizId] = useState("");
+  const [waMode, setWaMode] = useState<"platform_shared" | "dedicated">("platform_shared");
+  const [waPhone, setWaPhone] = useState("");
+  const [waWabaId, setWaWabaId] = useState("");
+  const [waPhoneId, setWaPhoneId] = useState("");
+  const [waToken, setWaToken] = useState("");
 
   // Custom Contract Builder state
   const [contractBizId, setContractBizId] = useState("");
@@ -148,7 +163,7 @@ export default function AdminControlRoomPage() {
         setLoading(false);
         return;
       }
-      const [ov, biz, invs, ld, qh, sr] = await Promise.all([
+      const [ov, biz, invs, ld, qh, sr, pwa] = await Promise.all([
         apiFetch<AdminOverview>("/admin/overview", { accessToken: token }),
         apiFetch<AdminBusinessRow[]>("/admin/businesses", { accessToken: token }),
         apiFetch<AdminInvoiceRow[]>("/admin/invoices", { accessToken: token }),
@@ -158,6 +173,12 @@ export default function AdminControlRoomPage() {
           queues: {},
         })),
         apiFetch<ServiceRequestRow[]>("/admin/service-requests", { accessToken: token }).catch(() => []),
+        apiFetch<{
+          configured: boolean;
+          providerMode: string;
+          displayPhoneNumber: string | null;
+          phoneNumberId: string | null;
+        }>("/admin/whatsapp/platform-status", { accessToken: token }).catch(() => null),
       ]);
       setOverview(ov);
       setBusinesses(biz);
@@ -165,8 +186,10 @@ export default function AdminControlRoomPage() {
       setLeads(ld);
       setQueueHealth(qh);
       setTickets(sr);
+      setPlatformWa(pwa);
       if (biz[0] && !contractBizId) setContractBizId(biz[0].id);
       if (biz[0] && !invBizId) setInvBizId(biz[0].id);
+      if (biz[0] && !waBizId) setWaBizId(biz[0].id);
       setLiveMode(true);
       setNotice(null);
     } catch (err) {
@@ -175,7 +198,7 @@ export default function AdminControlRoomPage() {
     } finally {
       setLoading(false);
     }
-  }, [contractBizId, invBizId]);
+  }, [contractBizId, invBizId, waBizId]);
 
   useEffect(() => {
     loadData();
@@ -284,6 +307,32 @@ export default function AdminControlRoomPage() {
       setTickets((prev) => prev.map((t) => (t.id === id ? { ...t, status } : t)));
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Could not update ticket");
+    }
+  }
+
+  async function handleSaveWhatsAppSender(e: FormEvent) {
+    e.preventDefault();
+    if (!waBizId) return;
+    try {
+      const payload =
+        waMode === "platform_shared"
+          ? { mode: "platform_shared" }
+          : {
+              mode: "dedicated",
+              displayPhoneNumber: waPhone.trim(),
+              wabaId: waWabaId.trim(),
+              phoneNumberId: waPhoneId.trim(),
+              accessToken: waToken.trim(),
+            };
+      await apiFetch(`/admin/businesses/${waBizId}/whatsapp`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      setWaToken("");
+      setNotice(`WhatsApp sender updated (${waMode.replace(/_/g, " ")}).`);
+      loadData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Failed to update WhatsApp sender");
     }
   }
 
@@ -427,6 +476,77 @@ export default function AdminControlRoomPage() {
         {/* Custom Contract Builder & Invoice Builder */}
         {liveMode && (
           <>
+            {/* Admin-Managed WhatsApp Sender Setup */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center justify-between">
+                  <span className="flex items-center gap-2">
+                    <MessageSquare className="h-4 w-4 text-primary" /> WhatsApp Sender Setup (Admin Only)
+                  </span>
+                  <Badge variant={platformWa?.configured ? "success" : "warning"}>
+                    {platformWa?.configured
+                      ? `Platform WABA Ready (${platformWa.displayPhoneNumber ?? platformWa.phoneNumberId})`
+                      : `Provider: ${platformWa?.providerMode ?? "mock"}`}
+                  </Badge>
+                </CardTitle>
+                <CardDescription>
+                  Use your Platform-Shared Meta WABA for effortless Day-1 onboarding, or assign a dedicated WABA per business.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleSaveWhatsAppSender} className="space-y-3 text-sm">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <Label htmlFor="waBiz">Business</Label>
+                      <select
+                        id="waBiz"
+                        className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"
+                        value={waBizId}
+                        onChange={(e) => setWaBizId(e.target.value)}
+                      >
+                        {businesses.map((b) => (
+                          <option key={b.id} value={b.id}>{b.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <Label htmlFor="waMode">Sender Mode</Label>
+                      <select
+                        id="waMode"
+                        className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"
+                        value={waMode}
+                        onChange={(e) => setWaMode(e.target.value as "platform_shared" | "dedicated")}
+                      >
+                        <option value="platform_shared">QrPulse Platform Shared WABA (Default)</option>
+                        <option value="dedicated">Dedicated Business WABA</option>
+                      </select>
+                    </div>
+                  </div>
+                  {waMode === "dedicated" && (
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div>
+                        <Label htmlFor="admWaPhone">Display Number</Label>
+                        <Input id="admWaPhone" required value={waPhone} onChange={(e) => setWaPhone(e.target.value)} placeholder="+919876543210" className="mt-1" />
+                      </div>
+                      <div>
+                        <Label htmlFor="admWabaId">Meta WABA ID</Label>
+                        <Input id="admWabaId" required value={waWabaId} onChange={(e) => setWaWabaId(e.target.value)} placeholder="1029384756123" className="mt-1" />
+                      </div>
+                      <div>
+                        <Label htmlFor="admPhoneId">Phone Number ID</Label>
+                        <Input id="admPhoneId" required value={waPhoneId} onChange={(e) => setWaPhoneId(e.target.value)} placeholder="1092837465019" className="mt-1" />
+                      </div>
+                      <div>
+                        <Label htmlFor="admWaToken">Cloud API Token</Label>
+                        <Input id="admWaToken" type="password" required value={waToken} onChange={(e) => setWaToken(e.target.value)} placeholder="EAAG..." className="mt-1" />
+                      </div>
+                    </div>
+                  )}
+                  <Button type="submit" size="sm">Save WhatsApp Sender</Button>
+                </form>
+              </CardContent>
+            </Card>
+
             <div className="grid gap-6 lg:grid-cols-2">
               <Card>
                 <CardHeader>

@@ -132,6 +132,8 @@ describe("@qrpulse/api", () => {
     expect((await request(app).get("/api/v1/tenant/service-requests")).status).toBe(401);
     expect((await request(app).get("/api/v1/admin/service-requests")).status).toBe(401);
     expect((await request(app).post("/api/v1/tenant/invoices/inv-1/pay-link")).status).toBe(401);
+    expect((await request(app).get("/api/v1/admin/whatsapp/platform-status")).status).toBe(401);
+    expect((await request(app).put("/api/v1/admin/businesses/biz-1/whatsapp").send({ mode: "platform_shared" })).status).toBe(401);
 
     const mockLink = await createRazorpayPaymentLink({
       amountPaise: 1_416_000,

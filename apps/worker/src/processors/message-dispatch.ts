@@ -13,10 +13,16 @@ import type { Pool } from "pg";
 import type { WhatsAppProvider } from "../providers/types.js";
 import type { DispatchMessageJob } from "../queues/names.js";
 
+export interface PlatformWhatsAppFallback {
+  phoneNumberId?: string;
+  accessToken?: string;
+}
+
 export interface DispatchDeps {
   pool: Pool;
   provider: WhatsAppProvider;
   keyRing: Record<string, Buffer>;
+  platformFallback?: PlatformWhatsAppFallback;
 }
 
 /**
@@ -124,16 +130,25 @@ export async function processMessageDispatch(job: Job<DispatchMessageJob>, deps:
     }
   }
 
-  // 3. Resolve WhatsApp credentials (mock mode needs no real token)
+  // 3. Resolve WhatsApp credentials (dedicated business WABA -> platform shared WABA fallback -> mock)
   let accessToken = "mock-token";
-  const phoneNumberId = biz.phone_number_id ?? "mock-phone-id";
+  let phoneNumberId = biz.phone_number_id ?? deps.platformFallback?.phoneNumberId ?? "mock-phone-id";
 
   if (provider.mode === "meta") {
-    if (!biz.access_token_enc || !biz.phone_number_id || biz.wa_status === "restricted") {
-      await upsertLog(pool, data, "failed", "190", "WhatsApp account disconnected or restricted");
+    if (biz.wa_status === "restricted") {
+      await upsertLog(pool, data, "failed", "190", "WhatsApp account is restricted");
       return;
     }
-    accessToken = decryptSecret(biz.access_token_enc, keyRing);
+    if (biz.access_token_enc && biz.phone_number_id) {
+      accessToken = decryptSecret(biz.access_token_enc, keyRing);
+      phoneNumberId = biz.phone_number_id;
+    } else if (deps.platformFallback?.phoneNumberId && deps.platformFallback?.accessToken) {
+      phoneNumberId = deps.platformFallback.phoneNumberId;
+      accessToken = deps.platformFallback.accessToken;
+    } else {
+      await upsertLog(pool, data, "failed", "190", "WhatsApp account disconnected and no platform WABA fallback configured");
+      return;
+    }
   }
 
   // 4. Send via Mock or direct Meta Cloud API

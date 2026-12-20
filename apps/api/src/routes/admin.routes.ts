@@ -1,6 +1,7 @@
 import {
   calculateInvoiceTotals,
   createInvoiceSchema,
+  encryptSecret,
   recordPaymentSchema,
   updateServiceRequestSchema,
   upsertContractSchema,
@@ -9,6 +10,7 @@ import {
 import type { QueueClients } from "@qrpulse/worker";
 import { Router } from "express";
 import type { Pool } from "pg";
+import { z } from "zod";
 import { withTransaction } from "../config/db.js";
 import type { AppConfig } from "../config/env.js";
 import { generateInvoicePdfBuffer } from "../lib/invoice-pdf.js";
@@ -453,6 +455,99 @@ export function createAdminRouter(deps: {
             })
           : await deps.queues.enqueueAutomationTick({ businessId: req.body?.businessId });
       res.status(202).json({ queued: true, kind, jobId });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Admin-managed WhatsApp sender config (Platform Shared WABA or Dedicated per-business WABA)
+  router.get("/whatsapp/platform-status", async (_req, res) => {
+    const configured = Boolean(deps.config.PLATFORM_META_PHONE_NUMBER_ID && deps.config.PLATFORM_META_ACCESS_TOKEN);
+    res.json({
+      configured,
+      providerMode: deps.config.WHATSAPP_PROVIDER_MODE,
+      wabaId: deps.config.PLATFORM_META_WABA_ID ?? null,
+      phoneNumberId: deps.config.PLATFORM_META_PHONE_NUMBER_ID ?? null,
+      displayPhoneNumber: deps.config.PLATFORM_META_DISPLAY_PHONE ?? null,
+    });
+  });
+
+  router.put("/businesses/:id/whatsapp", async (req, res, next) => {
+    try {
+      const schema = z.discriminatedUnion("mode", [
+        z.object({
+          mode: z.literal("platform_shared"),
+        }),
+        z.object({
+          mode: z.literal("dedicated"),
+          wabaId: z.string().trim().min(3),
+          phoneNumberId: z.string().trim().min(3),
+          displayPhoneNumber: z.string().trim().min(6),
+          accessToken: z.string().trim().min(10),
+        }),
+      ]);
+      const parsed = schema.parse(req.body);
+      const businessId = req.params.id;
+
+      if (parsed.mode === "platform_shared") {
+        await deps.pool.query(
+          `INSERT INTO public.whatsapp_accounts (
+             business_id, mode, waba_id, phone_number_id, display_phone_number,
+             access_token_enc, status, quality_rating, last_synced_at
+           ) VALUES ($1,'mock',NULL,NULL,$2,NULL,'connected','GREEN',now())
+           ON CONFLICT (business_id) DO UPDATE SET
+             mode = 'mock',
+             waba_id = NULL,
+             phone_number_id = NULL,
+             display_phone_number = EXCLUDED.display_phone_number,
+             access_token_enc = NULL,
+             status = 'connected',
+             last_synced_at = now()`,
+          [businessId, deps.config.PLATFORM_META_DISPLAY_PHONE ?? null]
+        );
+      } else {
+        const tokenEnc = encryptSecret(
+          parsed.accessToken,
+          deps.config.ACTIVE_ENCRYPTION_KEY_ID,
+          deps.config.keyRing
+        );
+        await deps.pool.query(
+          `INSERT INTO public.whatsapp_accounts (
+             business_id, mode, waba_id, phone_number_id, display_phone_number,
+             access_token_enc, status, quality_rating, last_synced_at
+           ) VALUES ($1,$2,$3,$4,$5,$6,'connected','GREEN',now())
+           ON CONFLICT (business_id) DO UPDATE SET
+             mode = EXCLUDED.mode,
+             waba_id = EXCLUDED.waba_id,
+             phone_number_id = EXCLUDED.phone_number_id,
+             display_phone_number = EXCLUDED.display_phone_number,
+             access_token_enc = EXCLUDED.access_token_enc,
+             status = 'connected',
+             last_synced_at = now()`,
+          [
+            businessId,
+            deps.config.WHATSAPP_PROVIDER_MODE === "meta" ? "sandbox" : "mock",
+            parsed.wabaId,
+            parsed.phoneNumberId,
+            parsed.displayPhoneNumber,
+            tokenEnc,
+          ]
+        );
+      }
+
+      await deps.pool.query(
+        `UPDATE public.businesses
+         SET onboarding_state = jsonb_set(onboarding_state, '{wabaConnected}', 'true'::jsonb)
+         WHERE id = $1`,
+        [businessId]
+      );
+      await deps.pool.query(
+        `INSERT INTO public.audit_logs (business_id, actor_id, action, entity_type, entity_id, metadata)
+         VALUES ($1,$2,'whatsapp_sender_update','business',$1::text,$3::jsonb)`,
+        [businessId, req.auth!.userId, JSON.stringify({ mode: parsed.mode })]
+      );
+
+      res.json({ updated: true, mode: parsed.mode });
     } catch (err) {
       next(err);
     }

@@ -238,12 +238,38 @@ export function createTenantRouter(deps: {
   // WhatsApp connection status & Embedded Signup
   router.get("/whatsapp/status", deps.requireTenant(), async (req, res, next) => {
     try {
-      const result = await deps.pool.query(
+      const result = await deps.pool.query<{
+        mode: string;
+        waba_id: string | null;
+        phone_number_id: string | null;
+        display_phone_number: string | null;
+        quality_rating: string;
+        messaging_tier: string;
+        status: string;
+        last_synced_at: Date | null;
+      }>(
         `SELECT mode, waba_id, phone_number_id, display_phone_number, quality_rating, messaging_tier, status, last_synced_at
          FROM public.whatsapp_accounts WHERE business_id = $1`,
         [req.auth!.businessId]
       );
-      res.json(result.rows[0] ?? { mode: deps.provider.mode, status: "disconnected" });
+      const row = result.rows[0];
+      const hasPlatformFallback = Boolean(
+        deps.config.PLATFORM_META_PHONE_NUMBER_ID && deps.config.PLATFORM_META_ACCESS_TOKEN
+      );
+      const isDedicated = Boolean(row?.phone_number_id);
+      const usingPlatformSender = !isDedicated && (hasPlatformFallback || deps.provider.mode === "mock");
+
+      res.json({
+        mode: row?.mode ?? deps.provider.mode,
+        status: isDedicated ? row.status : usingPlatformSender ? "connected" : "disconnected",
+        display_phone_number: isDedicated
+          ? row.display_phone_number
+          : deps.config.PLATFORM_META_DISPLAY_PHONE ?? row?.display_phone_number ?? null,
+        quality_rating: row?.quality_rating ?? "GREEN",
+        messaging_tier: row?.messaging_tier ?? "TIER_250",
+        usingPlatformSender,
+        last_synced_at: row?.last_synced_at ?? null,
+      });
     } catch (err) {
       next(err);
     }
@@ -373,13 +399,18 @@ export function createTenantRouter(deps: {
       );
       const acct = acctRes.rows[0];
       let accessToken = "mock-token";
-      const wabaId = acct?.waba_id ?? "mock-waba";
+      let wabaId = acct?.waba_id ?? "mock-waba";
       if (deps.provider.mode === "meta") {
-        if (!acct?.waba_id || !acct?.access_token_enc) {
-          res.status(400).json({ error: "Connect Meta WABA via Embedded Signup before syncing templates" });
+        if (acct?.waba_id && acct?.access_token_enc) {
+          wabaId = acct.waba_id;
+          accessToken = decryptSecret(acct.access_token_enc, deps.config.keyRing);
+        } else if (deps.config.PLATFORM_META_WABA_ID && deps.config.PLATFORM_META_ACCESS_TOKEN) {
+          wabaId = deps.config.PLATFORM_META_WABA_ID;
+          accessToken = deps.config.PLATFORM_META_ACCESS_TOKEN;
+        } else {
+          res.status(400).json({ error: "WhatsApp sender not configured yet. Contact QrPulse support." });
           return;
         }
-        accessToken = decryptSecret(acct.access_token_enc, deps.config.keyRing);
       }
 
       const synced = await deps.provider.syncTemplates(wabaId, accessToken);

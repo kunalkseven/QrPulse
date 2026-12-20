@@ -27,6 +27,13 @@ const runtime = createWorkerRuntime({
   provider,
   keyRing: parseEncryptionKeyRing(keyRingRaw),
   queues,
+  platformFallback:
+    process.env.PLATFORM_META_PHONE_NUMBER_ID && process.env.PLATFORM_META_ACCESS_TOKEN
+      ? {
+          phoneNumberId: process.env.PLATFORM_META_PHONE_NUMBER_ID,
+          accessToken: process.env.PLATFORM_META_ACCESS_TOKEN,
+        }
+      : undefined,
 });
 
 queues
