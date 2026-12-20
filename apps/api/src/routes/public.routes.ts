@@ -140,7 +140,7 @@ export function createPublicRouter(deps: {
              pref_weekly_updates = EXCLUDED.pref_weekly_updates,
              opted_out_all = false,
              status = 'active',
-             preferences_token_hash = COALESCE(public.customers.preferences_token_hash, EXCLUDED.preferences_token_hash),
+             preferences_token_hash = EXCLUDED.preferences_token_hash,
              last_engaged_at = now()
            RETURNING id, welcome_coupon_issued_at`,
           [

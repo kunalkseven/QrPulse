@@ -59,28 +59,30 @@ export function createQueueClients(redisUrl: string): QueueClients {
     };
   };
 
+  const safeJobId = (id: string) => id.replace(/:/g, "_");
+
   return {
     transactional,
     bulk,
     scheduler,
     async enqueueTransactional(job) {
-      await transactional.add("dispatch", job, { jobId: job.idempotencyKey });
+      await transactional.add("dispatch", job, { jobId: safeJobId(job.idempotencyKey) });
     },
     async enqueueBulk(job, delayMs = 0) {
-      await bulk.add("dispatch", job, { jobId: job.idempotencyKey, delay: delayMs });
+      await bulk.add("dispatch", job, { jobId: safeJobId(job.idempotencyKey), delay: delayMs });
     },
     async enqueueAutomationTick(payload = {}) {
-      const id = `automation_tick:${payload.businessId ?? "all"}:${Date.now()}`;
+      const id = `automation_tick_${payload.businessId ?? "all"}_${Date.now()}`;
       const job = await scheduler.add("automation_tick", { kind: "automation_tick", ...payload }, { jobId: id });
       return String(job.id ?? id);
     },
     async enqueueOwnerDigest(payload = {}) {
-      const id = `owner_digest:${payload.businessId ?? "all"}:${Date.now()}`;
+      const id = `owner_digest_${payload.businessId ?? "all"}_${Date.now()}`;
       const job = await scheduler.add("owner_digest", { kind: "owner_digest", ...payload }, { jobId: id });
       return String(job.id ?? id);
     },
     async enqueueCampaignFanout(campaignId, businessId) {
-      const id = `campaign_fanout:${campaignId}`;
+      const id = `campaign_fanout_${campaignId}`;
       const job = await scheduler.add(
         "campaign_fanout",
         { kind: "campaign_fanout", campaignId, businessId },
