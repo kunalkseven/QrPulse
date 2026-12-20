@@ -313,6 +313,9 @@ export default function HomePage() {
           <Link href="/for/gyms" className="hover:text-primary hover:underline">Gyms & Fitness</Link>
           <Link href="/for/bakeries" className="hover:text-primary hover:underline">Bakeries & Sweet Shops</Link>
           <Link href="/for/retail" className="hover:text-primary hover:underline">Retail & Apparel</Link>
+          <span>·</span>
+          <Link href="/privacy" className="hover:text-primary hover:underline">Privacy Notice</Link>
+          <Link href="/terms" className="hover:text-primary hover:underline">Terms</Link>
         </footer>
       </main>
     </div>

@@ -18,10 +18,17 @@ export function BrandLogo({ size = "md" }: { size?: "sm" | "md" }) {
 
 export function PoweredByFooter() {
   return (
-    <div className="mt-6 text-center text-xs text-muted-foreground">
-      <Link href="/?ref=qr_footer" className="inline-flex items-center gap-1 hover:text-primary transition-colors">
-        Powered by <strong className="font-semibold text-foreground">QrPulse</strong> — Grow repeat visits
-      </Link>
+    <div className="mt-6 space-y-1.5 text-center text-xs text-muted-foreground">
+      <div>
+        <Link href="/?ref=qr_footer" className="inline-flex items-center gap-1 hover:text-primary transition-colors">
+          Powered by <strong className="font-semibold text-foreground">QrPulse</strong> — Grow repeat visits
+        </Link>
+      </div>
+      <div className="flex justify-center gap-3 text-[11px]">
+        <Link href="/privacy" className="hover:text-primary hover:underline">Privacy Notice</Link>
+        <span>·</span>
+        <Link href="/terms" className="hover:text-primary hover:underline">Terms</Link>
+      </div>
     </div>
   );
 }
