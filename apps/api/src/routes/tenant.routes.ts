@@ -264,10 +264,18 @@ export function createTenantRouter(deps: {
       const tokenEnc = encryptSecret(exchanged.accessToken, deps.config.ACTIVE_ENCRYPTION_KEY_ID, deps.config.keyRing);
 
       await deps.pool.query(
-        `UPDATE public.whatsapp_accounts
-         SET mode = $2, waba_id = $3, phone_number_id = $4, display_phone_number = $5,
-             access_token_enc = $6, status = 'connected', last_synced_at = now()
-         WHERE business_id = $1`,
+        `INSERT INTO public.whatsapp_accounts (
+           business_id, mode, waba_id, phone_number_id, display_phone_number,
+           access_token_enc, status, last_synced_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,'connected',now())
+         ON CONFLICT (business_id) DO UPDATE SET
+           mode = EXCLUDED.mode,
+           waba_id = EXCLUDED.waba_id,
+           phone_number_id = EXCLUDED.phone_number_id,
+           display_phone_number = EXCLUDED.display_phone_number,
+           access_token_enc = EXCLUDED.access_token_enc,
+           status = 'connected',
+           last_synced_at = now()`,
         [
           req.auth!.businessId,
           deps.provider.mode === "meta" ? "embedded_signup" : "mock",
@@ -286,6 +294,56 @@ export function createTenantRouter(deps: {
       );
 
       res.json({ connected: true, mode: deps.provider.mode });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Direct per-owner WABA connection (System User / Cloud API token)
+  router.post("/whatsapp/connect", deps.requireTenant(["owner"]), async (req, res, next) => {
+    try {
+      const body = z
+        .object({
+          wabaId: z.string().trim().min(3),
+          phoneNumberId: z.string().trim().min(3),
+          displayPhoneNumber: z.string().trim().min(6),
+          accessToken: z.string().trim().min(10),
+        })
+        .parse(req.body);
+
+      const tokenEnc = encryptSecret(body.accessToken, deps.config.ACTIVE_ENCRYPTION_KEY_ID, deps.config.keyRing);
+
+      await deps.pool.query(
+        `INSERT INTO public.whatsapp_accounts (
+           business_id, mode, waba_id, phone_number_id, display_phone_number,
+           access_token_enc, status, last_synced_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,'connected',now())
+         ON CONFLICT (business_id) DO UPDATE SET
+           mode = EXCLUDED.mode,
+           waba_id = EXCLUDED.waba_id,
+           phone_number_id = EXCLUDED.phone_number_id,
+           display_phone_number = EXCLUDED.display_phone_number,
+           access_token_enc = EXCLUDED.access_token_enc,
+           status = 'connected',
+           last_synced_at = now()`,
+        [
+          req.auth!.businessId,
+          deps.provider.mode === "meta" ? "sandbox" : "mock",
+          body.wabaId,
+          body.phoneNumberId,
+          body.displayPhoneNumber,
+          tokenEnc,
+        ]
+      );
+
+      await deps.pool.query(
+        `UPDATE public.businesses
+         SET onboarding_state = jsonb_set(onboarding_state, '{wabaConnected}', 'true'::jsonb)
+         WHERE id = $1`,
+        [req.auth!.businessId]
+      );
+
+      res.json({ connected: true, displayPhoneNumber: body.displayPhoneNumber, mode: deps.provider.mode });
     } catch (err) {
       next(err);
     }

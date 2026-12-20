@@ -11,6 +11,7 @@ import {
   Gift,
   LogOut,
   Megaphone,
+  MessageSquare,
   Printer,
   QrCode,
   RefreshCw,
@@ -182,6 +183,16 @@ export default function DashboardPage() {
   const [counterQr, setCounterQr] = useState<QrCodeItem | null>(null);
   const [counterQrSvgUrl, setCounterQrSvgUrl] = useState<string | null>(null);
   const [waQuality, setWaQuality] = useState<string>("GREEN");
+  const [waStatus, setWaStatus] = useState<{
+    status?: string;
+    display_phone_number?: string | null;
+    waba_id?: string | null;
+    phone_number_id?: string | null;
+  }>({ status: "connected", display_phone_number: "+919876543210" });
+  const [waPhone, setWaPhone] = useState("");
+  const [waWabaId, setWaWabaId] = useState("");
+  const [waPhoneId, setWaPhoneId] = useState("");
+  const [waToken, setWaToken] = useState("");
   const [campaignName, setCampaignName] = useState("");
   const [campaignOffer, setCampaignOffer] = useState("");
   const [digestPreview, setDigestPreview] = useState<string | null>(null);
@@ -209,8 +220,15 @@ export default function DashboardPage() {
         apiFetch<AutomationRow[]>("/tenant/automations", { accessToken: token }).catch(() => []),
         apiFetch<CampaignRow[]>("/tenant/campaigns", { accessToken: token }).catch(() => []),
         apiFetch<QrCodeItem[]>("/tenant/qr-codes", { accessToken: token }).catch(() => []),
-        apiFetch<{ quality_rating?: string }>("/tenant/whatsapp/status", { accessToken: token }).catch(() => ({
+        apiFetch<{
+          quality_rating?: string;
+          status?: string;
+          display_phone_number?: string | null;
+          waba_id?: string | null;
+          phone_number_id?: string | null;
+        }>("/tenant/whatsapp/status", { accessToken: token }).catch(() => ({
           quality_rating: "UNKNOWN",
+          status: "disconnected",
         })),
         apiFetch<ServiceRequestRow[]>("/tenant/service-requests", { accessToken: token }).catch(() => []),
       ]);
@@ -230,6 +248,7 @@ export default function DashboardPage() {
             .catch(() => setCounterQrSvgUrl(null));
         }
         setWaQuality(wa.quality_rating ?? "UNKNOWN");
+        setWaStatus(wa);
         setTickets(sr);
         setLiveMode(true);
         setNotice(null);
@@ -349,6 +368,35 @@ export default function DashboardPage() {
     setLiveMode(false);
     setBusiness(PREVIEW_BUSINESS);
     setAnalytics(PREVIEW_ANALYTICS);
+  }
+
+  async function handleConnectWhatsApp(e: FormEvent) {
+    e.preventDefault();
+    if (!liveMode) {
+      setNotice("Sign in with Supabase Auth to connect your WhatsApp Business number.");
+      return;
+    }
+    try {
+      const res = await apiFetch<{ displayPhoneNumber: string; mode: string }>("/tenant/whatsapp/connect", {
+        method: "POST",
+        body: JSON.stringify({
+          displayPhoneNumber: waPhone.trim(),
+          wabaId: waWabaId.trim(),
+          phoneNumberId: waPhoneId.trim(),
+          accessToken: waToken.trim(),
+        }),
+      });
+      setWaStatus({
+        status: "connected",
+        display_phone_number: res.displayPhoneNumber,
+        waba_id: waWabaId.trim(),
+        phone_number_id: waPhoneId.trim(),
+      });
+      setWaToken("");
+      setNotice(`Connected WhatsApp Business number ${res.displayPhoneNumber} (${res.mode} mode).`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Failed to connect WhatsApp number");
+    }
   }
 
   async function handleSyncTemplates() {
@@ -626,6 +674,77 @@ export default function DashboardPage() {
             </CardContent>
           </Card>
         </div>
+
+        {/* Per-Owner WhatsApp Business Number */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center justify-between">
+              <span className="flex items-center gap-2">
+                <MessageSquare className="h-5 w-5 text-primary" /> Your WhatsApp Business Sender
+              </span>
+              <Badge variant={waStatus.status === "connected" ? "success" : "warning"}>
+                {waStatus.status ?? "disconnected"}
+              </Badge>
+            </CardTitle>
+            <CardDescription>
+              Messages are sent directly from your own WhatsApp Business API number ({waStatus.display_phone_number || "Not connected yet"}).
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleConnectWhatsApp} className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <Label htmlFor="waPhone">Business WhatsApp Number</Label>
+                <Input
+                  id="waPhone"
+                  required
+                  value={waPhone}
+                  onChange={(e) => setWaPhone(e.target.value)}
+                  placeholder="+919876543210"
+                  className="mt-1"
+                />
+              </div>
+              <div>
+                <Label htmlFor="waWabaId">Meta WABA ID</Label>
+                <Input
+                  id="waWabaId"
+                  required
+                  value={waWabaId}
+                  onChange={(e) => setWaWabaId(e.target.value)}
+                  placeholder="1029384756123"
+                  className="mt-1"
+                />
+              </div>
+              <div>
+                <Label htmlFor="waPhoneId">Phone Number ID</Label>
+                <Input
+                  id="waPhoneId"
+                  required
+                  value={waPhoneId}
+                  onChange={(e) => setWaPhoneId(e.target.value)}
+                  placeholder="1092837465019"
+                  className="mt-1"
+                />
+              </div>
+              <div>
+                <Label htmlFor="waToken">Cloud API Access Token</Label>
+                <Input
+                  id="waToken"
+                  type="password"
+                  required
+                  value={waToken}
+                  onChange={(e) => setWaToken(e.target.value)}
+                  placeholder="EAAG..."
+                  className="mt-1"
+                />
+              </div>
+              <div className="sm:col-span-2 lg:col-span-4">
+                <Button type="submit" size="sm">
+                  Save &amp; Connect Owner WhatsApp Number
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
 
         {/* Automations & Campaigns */}
         <div className="grid gap-6 lg:grid-cols-2">
